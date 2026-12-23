@@ -91,17 +91,18 @@ function refuser(x, d) {
     h("div", { className: "puces" }, MOTIFS.map(m => h("button", { type: "button", "aria-pressed": String(d.puces.includes(m)), onclick: e => { d.puces = d.puces.includes(m) ? d.puces.filter(y => y !== m) : [...d.puces, m]; e.currentTarget.setAttribute("aria-pressed", String(d.puces.includes(m))); garder(x, d) } }, m))),
     h("form", { onsubmit: e => e.preventDefault() }, champ), d.texte == null ? ouvrir : texte) }
 function choix(l, suite) {
-  const x = l[0], d = brouillon(x), z = h("article", { className: "choix long entre" }, h("p", { className: "genre" }, tete("setting", "mini"), h("b", {}, x.nom || "Client sans nom"), x.ville ? " · " + x.ville : ""), h("h2", {}, x.texte || "Aucun texte proposé."));
-  if (x.probleme) z.append(h("p", { className: "bloque" }, "Bloqué par ses propres règles : " + x.probleme));
+  const x = l[0], d = brouillon(x), z = h("article", { className: "choix long entre" }, h("p", { className: "genre" }, tete("setting", "mini"), h("b", {}, x.nom || "Client sans nom"), x.ville ? " · " + x.ville : ""));
   if (x.contexte && !x.echanges.length) z.append(h("p", {}, x.contexte));
   if (x.echanges.length) z.append(h("details", { open: true }, h("summary", {}, "La conversation"), h("div", { className: "echange" }, x.echanges.map(y => h("p", { className: y.de === "client" ? "client" : "moi" }, y.texte, h("time", {}, (y.de === "client" ? "Client, " : y.de === "agent" ? "Agent, " : "Toi, ") + quand(y.le)))))));
   if (x.ta_reponse) z.append(h("p", {}, "Tu as déjà répondu toi-même : « " + x.ta_reponse + " »"));
+  z.append(h("div", { className: "propose" }, h("b", {}, nom("setting") + " propose de répondre"), h("p", {}, x.texte || "Aucun texte proposé.")));
+  if (x.probleme) z.append(h("p", { className: "bloque" }, "Bloqué par ses propres règles : " + x.probleme));
   z.append(d ? refuser(x, d) : questionner(x));
   const bas = h("div", { className: "actions" });
   const va = async (ok, c = {}) => { if (bas.dataset.pris) return; bas.dataset.pris = 1; bas.querySelector(".rate")?.remove(); bas.querySelectorAll("button").forEach(b => b.disabled = true);
     try { const r = await api("decider", { type: "s", id: x.id, ok, ...c }); garder(x, null); faits[x.id] = 1; dernier = r && r.ok === false ? "Ce SMS avait déjà été traité." : ok ? "Validé. Rien n'est envoyé au client." : "Refus enregistré, en attente d'analyse."; z.style.setProperty("--sens", ok ? "50px" : "-50px"); z.classList.add("part"); setTimeout(suite, 190); rafraichir() } catch { delete bas.dataset.pris; bas.querySelectorAll("button").forEach(b => b.disabled = false); bas.append(h("span", { className: "rate", role: "alert" }, "Pas enregistré, réessaie.")) } };
   if (d) bas.append(h("button", { className: "clair", onclick: () => { const t = (d.texte || "").trim(); va(false, { motif: [...d.puces, d.motif.trim()].filter(Boolean).join(". ") || null, texte: t && t !== x.texte ? t : null }) } }, "Enregistrer le refus"), h("button", { className: "sombre", onclick: () => { garder(x, null); suite() } }, "Retour"));
-  else bas.append(...[h("button", { className: "clair", onclick: () => va(true) }, "Valider"), h("button", { className: "sombre", onclick: () => { garder(x, { puces: [], motif: "", texte: null }); dernier = ""; suite(); document.querySelector(".refus")?.scrollIntoView({ block: "end" }) } }, "Refuser"), l.length > 1 ? h("button", { className: "discret", onclick: () => { passes = passes.filter(k => k !== x.id); passes.push(x.id); dernier = ""; suite() } }, "Plus tard") : null].filter(Boolean));
+  else bas.append(...[h("button", { className: "clair", onclick: () => va(true) }, "Valider"), h("button", { className: "sombre", onclick: () => { garder(x, { puces: [], motif: "", texte: null }); dernier = ""; suite() } }, "Refuser"), l.length > 1 ? h("button", { className: "discret", onclick: () => { passes = passes.filter(k => k !== x.id); passes.push(x.id); dernier = ""; suite() } }, "Plus tard") : null].filter(Boolean));
   return [z, bas] }
 let dernier = ""; // ce qui vient d'être enregistré, dit une fois en haut de la pile
 function pile(a) {
@@ -136,7 +137,7 @@ function corps(neuf) {
   if (!ici) { const p = E.incidents, n = aVerifier("setting").length; C.replaceChildren(h("div", { className: "hero" }, Sphere.c, h("h2", {}, dit()), h("p", { className: p.length ? "mal" : "", role: "status" }, p.length ? (p.length > 1 ? p.length + " pannes en cours." : "En panne : " + p[0].message) : "Aucune panne détectée." + (n ? " " + n + " SMS à vérifier." : "")), alertes())); Sphere.va();
     $("pistes").replaceChildren(...(n ? [h("button", { onclick: () => aller("setting", "choix") }, n > 1 ? "Vérifier les " + n + " SMS" : "Vérifier le SMS")] : []), ...Object.keys(A).filter(nonLu).map(a => h("button", { className: "neuf", onclick: () => aller(a) }, nom(a) + " t'a répondu")), ...[["setting", "Quelles demandes attendent une réponse ?"], ["comptable", "Quels justificatifs manquent ?"], ["tracking", "Comment s'est passée la semaine ?"]].map(([k, q]) => h("button", { onclick: () => envoyer(q, k) }, q))) }
   else C.replaceChildren(onglet === "choix" ? pile(ici) : onglet === "activite" ? activite(ici) : discussion(ici));
-  songe(); C.scrollTop = parle ? (neuf || bas ? C.scrollHeight : y) : neuf ? 0 : y }
+  songe(); C.scrollTop = parle || onglet === "choix" && a && neuf ? (neuf || bas ? C.scrollHeight : y) : neuf ? 0 : y } // SMS à vérifier : on arrive sur la proposition, la conversation est au-dessus
 
 async function chargerFil(force) { const a = ici; if (!A[a]) { fil = []; attente = 0; return } const r = await api("fil", { agent: a }); if (a !== ici) return; const s = JSON.stringify(r); if (s !== filBrut || force) { filBrut = s; fil = r; attente = local || r.some(m => m.statut === "attente") ? 1 : 0; if (onglet === "parler") { corps(true); if (!document.hidden) { lire(a); rail(); haut() } } } }
 let local = null; // message affiché tout de suite, le temps que le serveur l'enregistre
