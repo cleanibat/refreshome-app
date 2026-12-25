@@ -2,18 +2,18 @@
 /* Contrôle commercial : la liste du matin et le bilan du soir, dans l'onglet d'Inès. Règles et données : docs/CONTROLE_COMMERCIAL.md.
    Rien ici n'envoie de message ni ne modifie Pipedrive. Utilise h, api, quand et nombre, définis dans app.js. */
 const Controle = (() => {
-  let D = null, erreur = "", vueIci = "suivre", ouvert = null, geste = "", info = "", occupe = false, charge = 0, enCours = false; const histo = {};
+  let D = null, erreur = "", vueIci = "suivre", ouvert = null, geste = "", info = "", defaire = null, glisse = null, enGeste = false, occupe = false, charge = 0, enCours = false; const histo = {};
   const REGLES = { appel: "Appel manqué", devis: "Devis sans relance", suite: "Sans prochaine action", signe: "Signé sans date" };
   const DELAIS = { appel: [["appel_delai_min", "minutes de travail pour répondre"]], devis: [["devis_jours", "jours ouvrés avant la 1re relance"], ["devis_jours_2", "jours avant la 2e"], ["devis_jours_3", "jours avant la 3e"]], suite: [["suite_jours", "jours de silence"]], signe: [["signe_jours", "jours ouvrés après la signature"]] };
   const FAUX = ["Pas un client", "Déjà fait, par un autre moyen", "Information fausse", "Client à ne pas relancer"];
   const FIN = { traitee: "Déclaré fait", resolue: "Réglé", fausse: "Fausse alerte", caduque: "Retiré" }, GESTE = { traiter: "marqué traité", reporter: "reporté", attribuer: "attribué", fausse: "fausse alerte", rouvrir: "rouvert" };
   const euros = n => n == null ? "montant inconnu" : nombre(Math.round(n)) + " €", jour = d => new Date(d + "T12:00:00").toLocaleDateString("fr-FR", { day: "numeric", month: "long" });
   const pluriel = (n, un, des) => n + " " + (n > 1 ? des : un), tel = t => /^\+33\d{9}$/.test(t) ? ("0" + t.slice(3)).replace(/(\d{2})(?=\d)/g, "$1 ") : t;
-  const redessiner = () => { if (ici === "setting" && onglet === "controle") { const c = $("corps"), y = c.scrollTop; c.replaceChildren(vue()); c.scrollTop = y } };
+  const redessiner = () => { if (enGeste) return; if (ici === "setting" && onglet === "controle") { const c = $("corps"), y = c.scrollTop; c.replaceChildren(vue()); c.scrollTop = y } };
   async function charger() { if (enCours) return; enCours = true; try { D = await api("controle"); erreur = ""; charge = Date.now() } catch (e) { if (e.message !== "sortie") erreur = "Liste non chargée, nouvel essai dans un instant." } enCours = false; redessiner() }
   async function agir(x, g, c = {}, dit = "") {
     if (occupe) return; occupe = true; redessiner();
-    try { const r = await api("controle-agir", { id: x.id, geste: g, ...c }); info = r.ok ? dit : "Pas enregistré : le dossier a changé entre-temps."; if (r.ok) { delete histo[x.id]; if (g !== "attribuer") ouvert = null; geste = "" } }
+    try { const r = await api("controle-agir", { id: x.id, geste: g, ...c }); info = r.ok ? dit : "Pas enregistré : le dossier a changé entre-temps."; if (r.ok) { delete histo[x.id]; defaire = g === "traiter" || g === "fausse" ? x.id : null; glisse = null; if (g !== "attribuer") ouvert = null; geste = "" } }
     catch { info = "Pas enregistré, réessaie." }
     occupe = false; await charger(); rafraichir() }
 
@@ -31,6 +31,16 @@ const Controle = (() => {
       const ligne = (le, t, d) => h("li", {}, h("time", {}, quand(le)), h("span", {}, t, d ? h("small", {}, d) : null));
       return h("div", { className: "historique" }, h("b", {}, "Échanges trouvés"), H.echanges.length ? h("ul", {}, H.echanges.map(e => ligne(e.le, e.quoi + (e.duree_s ? ", " + (e.duree_s < 90 ? e.duree_s + " s" : Math.round(e.duree_s / 60) + " min") : ""), e.texte))) : h("p", {}, "Aucun. WhatsApp et les e-mails ne sont pas lus."), h("b", {}, "Suivi de l'alerte"), h("ul", {}, H.journal.map(j => ligne(j.le, (j.par === "système" ? "" : j.par + " : ") + (GESTE[j.action] || j.action), j.detail)))) }
     return null }
+  /* Glisser à gauche découvre deux gestes ; rien n'est décidé sans toucher l'un des deux. Au clavier et à la souris, les mêmes gestes sont dans le dossier ouvert. */
+  function tirer(z, x) {
+    const L = 184, b = z.firstChild, poser = d => { b.style.transform = d ? "translateX(" + -d + "px)" : "" }; let x0 = 0, y0 = 0, d = 0, sens = "", base = 0;
+    const T = h("div", { className: "tirette" + (glisse === x.id ? " vu" : "") }, h("button", { type: "button", tabIndex: -1, onclick: () => { glisse = null; ouvert = x.id; geste = "fausse"; info = ""; redessiner() } }, "Fausse alerte"), h("button", { type: "button", tabIndex: -1, disabled: occupe, onclick: () => agir(x, "traiter", {}, "Marqué traité.") }, "Traité")); T.setAttribute("aria-hidden", "true"); z.append(T);
+    if (glisse === x.id) poser(L);
+    b.addEventListener("touchstart", e => { if (e.touches.length > 1) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; sens = ""; base = glisse === x.id ? L : 0; d = base; T.style.height = b.offsetHeight + "px" }, { passive: true });
+    b.addEventListener("touchmove", e => { const dx = x0 - e.touches[0].clientX, dy = Math.abs(e.touches[0].clientY - y0); if (!sens && (Math.abs(dx) > 8 || dy > 8)) sens = Math.abs(dx) > dy ? "x" : "y"; if (sens !== "x") return; enGeste = true; z.classList.add("tire"); d = Math.max(0, Math.min(L + 16, base + dx)); poser(d) }, { passive: true });
+    const lache = () => { if (sens !== "x") return; enGeste = false; z.classList.remove("tire"); const o = d > L / 2; glisse = o ? x.id : glisse === x.id ? null : glisse; poser(o ? L : 0); T.classList.toggle("vu", o); if (o) document.querySelectorAll(".tirette.vu").forEach(t => { if (t !== T) { t.classList.remove("vu"); t.parentNode.firstChild.style.transform = "" } }) };
+    b.addEventListener("touchend", lache); b.addEventListener("touchcancel", lache);
+    b.addEventListener("click", e => { if (sens === "x" || glisse === x.id) { e.stopImmediatePropagation(); if (sens !== "x") { glisse = null; poser(0); T.classList.remove("vu") } sens = "" } }, true); return z }
   function dossier(x) {
     const o = ouvert === x.id, basculer = g => () => { geste = geste === g ? "" : g; info = ""; redessiner() };
     const z = h("article", { className: "dossier" + (o ? " ouvert" : "") }, h("button", { type: "button", className: "tete-dossier", "aria-expanded": String(o), onclick: () => { ouvert = o ? null : x.id; geste = ""; info = ""; redessiner() } },
@@ -41,7 +51,7 @@ const Controle = (() => {
       h("div", { className: "liens" }, x.telephone ? h("a", { href: "tel:" + x.telephone }, "Appeler le " + tel(x.telephone)) : null, x.deal_id && /^https:\/\//.test(D.pipedrive || "") ? h("a", { href: D.pipedrive + encodeURIComponent(x.deal_id), target: "_blank", rel: "noopener noreferrer" }, "Ouvrir dans Pipedrive") : null),
       h("div", { className: "puces gestes" }, bouton("Traité", () => agir(x, "traiter", {}, "Marqué traité. Il sera confirmé dès qu'un appel ou un SMS est retrouvé."), "clair"), ...[["reporter", "Reporter"], ["attribuer", "Attribuer"], ["historique", "Historique"], ["fausse", "Fausse alerte"]].map(([g, t]) => bouton(t, basculer(g), "", { "aria-pressed": String(geste === g) }))),
       geste ? h("div", { className: "question" }, saisie(x)) : null));
-    return z }
+    return x.statut === "ouverte" && !o ? tirer(z, x) : z }
 
   function bilan(b, titre) {
     const L = [["Détecté", b.detecte], ["Déclaré fait", b.declare, b.declare ? "dont " + b.declare_confirme + " confirmé" + (b.declare_confirme > 1 ? "s" : "") + " par un appel ou un SMS" : ""], ["Réglé sans clic", b.confirme, "appel, SMS ou date retrouvés"], ["Reporté", b.reporte], ["Fausses alertes", b.fausse], ["Restant", b.restant, b.restant_a_verifier ? "dont " + b.restant_a_verifier + " à vérifier" : ""], ["Montant restant", b.montant_restant == null ? "inconnu" : euros(b.montant_restant), b.montants_inconnus ? pluriel(b.montants_inconnus, "client sans montant connu", "clients sans montant connu") : ""]];
@@ -60,7 +70,7 @@ const Controle = (() => {
     const retard = D.sources.filter(s => !s.ok), bloquees = Object.keys(REGLES).filter(k => D.reglages["regle_" + k] && retard.some(s => s.regles.includes(k)));
     const liste = (l, vide) => l.length ? l.map(dossier) : h("p", { className: "vide" }, vide);
     return h("div", { className: "controle entre" }, h("div", { className: "puces vues", role: "group", "aria-label": "Contrôle commercial" }, Object.entries(V).filter(([, t]) => t).map(([k, t]) => bouton(t, () => { vueIci = k; ouvert = null; geste = ""; info = ""; redessiner() }, "", { "aria-pressed": String(vueIci === k) }))),
-      h("p", { className: "info", role: "status" }, info || erreur),
+      h("p", { className: "info", role: "status" }, info || erreur, info && defaire ? bouton("Annuler", () => { const id = defaire; defaire = null; agir({ id }, "rouvrir", {}, "Dossier rouvert.") }, "") : null),
       bloquees.length ? h("p", { className: "retard" }, "Données en retard (" + retard.map(s => s.nom.toLowerCase() + (s.jusqua ? ", lu " + quand(s.jusqua) : ", jamais lu")).join(" ; ") + "). En pause : " + bloquees.map(k => REGLES[k].toLowerCase()).join(", ") + ".") : null,
       D.etapes_inconnues.length ? h("p", { className: "retard" }, "Étapes introuvables dans Pipedrive, sans doute renommées : " + D.etapes_inconnues.join(", ") + ".") : null,
       vueIci === "suivre" ? liste(P, bloquees.length ? "Rien à montrer tant que les données sont en retard." : "Rien à traiter pour l'instant.") : vueIci === "reportes" ? liste(R, "Aucun dossier reporté.") : vueIci === "cloturer" ? liste(K, "Rien à clôturer.") : vueIci === "reglages" ? reglages()
