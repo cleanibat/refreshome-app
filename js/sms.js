@@ -1,0 +1,49 @@
+"use strict";
+/* Les SMS qu'Inès (agent SMS) propose, un à la fois : le client, le message prêt, deux boutons. Mode lecture : rien ne part, même validé.
+   Seulement dans le tête-à-tête avec elle (demande d'Aymeric, 23/12/2026) ; « Aujourd'hui » n'en montre que le raccourci. */
+const MOTIFS = ["Trop long", "Mauvais ton", "Information fausse", "Il ne fallait pas répondre"];
+let devant = "", passes = [];
+/* Ce qu'il est en train d'écrire reste si la page se recharge. Cet onglet seulement, effacé avec la décision. */
+const brouillon = x => { try { return JSON.parse(sessionStorage.getItem("avis-" + x.id)) || {} } catch { return {} } }, garderBrouillon = (x, d) => { try { d ? sessionStorage.setItem("avis-" + x.id, JSON.stringify(d)) : sessionStorage.removeItem("avis-" + x.id) } catch { } };
+const pileTriee = () => { const rang = x => x.cle === devant ? -2 : passes.indexOf(x.cle); return aVerifier().sort((x, y) => rang(x) - rang(y)) };
+const signePile = () => JSON.stringify(pileTriee().map(x => [x.cle, x.reecrit, x.ta_reponse])); /* la pile affichée est-elle encore la bonne ? */
+const dernierDit = x => x.echanges?.filter(y => y.de === "client").pop(), numero = t => /^\+33\d{9}$/.test(t || "") ? ("0" + t.slice(3)).replace(/(\d{2})(?=\d)/g, "$1 ") : t;
+const conversation = x => x.echanges?.length ? h("details", { className: "bloc carte pli" }, h("summary", {}, h("h2", {}, "La conversation"), h("span", { className: "compte" }, String(x.echanges.length)), icone("bas", "fleche")), h("div", { className: "liste messages" }, x.echanges.map(y => h("p", {}, h("b", {}, y.de === "client" ? x.nom || "Le client" : y.de === "agent" ? complet("setting") : "Toi"), h("time", {}, quand(y.le)), h("span", {}, y.texte))))) : null;
+const ajusterChamp = t => { t.style.height = "auto"; t.style.height = t.scrollHeight + 2 + "px" };
+
+const vueVerifier = () => { const l = pileTriee();
+  if (!l.length) return h("div", { className: "verifier" }, h("div", { className: "carte calme" }, h("p", {}, "Tout est vérifié. Les prochains messages arriveront ici.")));
+  const x = l[0], suivant = () => { devant = ""; passes = passes.filter(y => y !== x.cle); passes.push(x.cle); choc("leger"); dessiner(true) };
+  return h("div", { className: "verifier" }, x.stop ? carteStop(x) : carteSms(x), l.length > 1 ? h("div", { className: "plus" }, bouton("Plus tard", suivant)) : null, h("p", { className: "reste" }, [l.length > 1 ? "Encore " + accord(l.length - 1, "autre") + " après" : null, E.lecture ? "rien n'est envoyé au client" : null].filter(Boolean).map((t, i) => i ? t : maj(t)).join(", ") + "."), conversation(x)) };
+const partir = (z, x, ok, mot) => { choc(ok ? "bien" : "leger"); z.style.setProperty("--sens", ok ? "1" : "-1"); z.classList.add("part"); setTimeout(() => { faits[x.cle] = 1; if (devant === x.cle) devant = ""; dessiner(true); avis(mot); rafraichir().catch(() => { }) }, calme.matches ? 0 : 260) };
+const enTete = x => [h("p", { className: "de" }, pastille(x.nom || "?", "mini"), h("span", {}, [x.nom || "Client sans nom", x.ville].filter(Boolean).join(", ")))];
+
+function carteSms(x) {
+  const z = h("article", { className: "carte choix" }), b = brouillon(x), dit = dernierDit(x), t = h("textarea", { value: b.texte ?? x.texte ?? "", rows: 3, maxLength: 1000, "aria-label": "Le message proposé, tu peux le changer" });
+  const autre = () => t.value.trim() !== "" && t.value.trim() !== (x.texte || "").trim(), va = bouton("Valider", () => juger(!autre(), autre() ? { texte: t.value.trim() } : {}), { classe: "plein" }), mot = () => { va.querySelector("span").textContent = autre() ? "Garder ma version" : "Valider" };
+  t.oninput = () => { ajusterChamp(t); mot(); garderBrouillon(x, { ...brouillon(x), texte: t.value }) }; setTimeout(() => ajusterChamp(t), 0);
+  async function juger(ok, c) { if (z.dataset.pris) return false; z.dataset.pris = 1; try { const r = await api("decider", { type: "s", id: x.id, ok, ...c }); garderBrouillon(x, null); partir(z, x, ok, r?.ok === false ? "Ce message avait déjà été traité" : ok ? "Validé, rien n'est envoyé" : c.texte ? "Ta version est gardée, rien n'est envoyé" : "Refus gardé, " + nomDe("setting") + " en tiendra compte"); return true } catch { delete z.dataset.pris; rate(); return false } }
+  mettre(z, enTete(x), dit ? h("div", { className: "dit-client" }, h("small", {}, "Son message, " + quand(dit.le)), dit.texte) : x.contexte ? h("div", { className: "dit-client" }, h("small", {}, "Sa demande"), x.contexte) : null,
+    x.reecrit ? h("div", { className: "dit-client neuf", role: "status" }, h("small", {}, "Il a réécrit depuis, le message n'est peut-être plus bon"), x.reecrit) : null, x.ta_reponse ? h("div", { className: "dit-client" }, h("small", {}, "Tu as déjà répondu toi-même"), x.ta_reponse) : null,
+    h("div", { className: "prete" }, h("span", { className: "etiquette" }, nomDe("setting") + " propose"), t), x.probleme ? h("p", { className: "bloque" }, "Bloqué par ses propres règles : " + x.probleme) : null,
+    h("div", { className: "deux" }, bouton("Refuser", () => ouvrirRefus(x, autre() ? t.value.trim() : null, juger)), va), h("div", { className: "plus" }, bouton("Une question", () => demander({ agent: "setting", sujet: "s:" + x.id, titre: "Le message à " + (x.nom || "ce client"), suggestions: ["Pourquoi ce message ?", "J'ai pas bien compris"] })))); mot(); return z }
+/* Refuser : ce qui ne va pas, avec ses mots, écrits ou dictés. C'est ce qui corrige l'agent. */
+function ouvrirRefus(x, texte, juger) {
+  const b = brouillon(x), choisis = new Set(b.puces || []); let F, D_ = null;
+  const garder = () => garderBrouillon(x, { ...brouillon(x), puces: [...choisis], motif: champ.value }), champ = h("input", { type: "text", maxLength: 900, value: b.motif || "", placeholder: "Dis-lui plutôt jeudi…", "aria-label": "Ce qui ne va pas, avec tes mots", autocomplete: "off", oninput: garder }), mic = micPossible ? h("button", { type: "button", className: "rondbt", "aria-label": "Dicter", onclick: () => D_ ? D_.arreter() : dicter() }, icone("micro")) : null;
+  const dicter = () => { const debut = champ.value.trim(); D_ = ecouter({ silence: 5000, texte: t => { champ.value = [debut, t].filter(Boolean).join(" "); garder() }, fin: () => { D_ = null; remplacer(mic, icone("micro")); mic.classList.remove("actif") } }); if (D_) { remplacer(mic, icone("stop")); mic.classList.add("actif") } };
+  const va = bouton("Enregistrer", async () => { va.disabled = true; const m = [...choisis, champ.value.trim()].filter(Boolean).join(". "); D_?.jeter(); if (await juger(false, { motif: m || null, texte })) F.fermer(); else va.disabled = false }, { classe: "plein" });
+  F = feuille(h("div", { className: "defile refus" }, h("p", { className: "sur" }, x.nom || "Client sans nom"), h("h2", {}, "Qu'est-ce qui ne va pas ?"), h("div", { className: "puces" }, MOTIFS.map(m => h("button", { type: "button", className: "puce", "aria-pressed": String(choisis.has(m)), onclick: e => { choisis.has(m) ? choisis.delete(m) : choisis.add(m); e.currentTarget.setAttribute("aria-pressed", String(choisis.has(m))); garder() } }, m))),
+    h("form", { className: "champ", onsubmit: e => { e.preventDefault(); va.click() } }, champ, mic), h("p", { className: "note" }, texte ? "Ta version du message est gardée avec." : "Pour montrer le bon message, change-le directement sous « " + nomDe("setting") + " propose »."), h("div", { className: "gestes" }, va)), { nom: "Refuser ce message", ferme: () => D_?.jeter() }) }
+
+/* Le client dit « stop » et autre chose : lui seul sait. Tant que ce n'est pas tranché, l'agent ne lui écrit plus. Ne plus écrire ferme la demande : deux touches. */
+function carteStop(x) {
+  const z = h("article", { className: "carte choix" }), trancher = async ok => { if (z.dataset.pris) return; z.dataset.pris = 1; try { const r = await api("decider", { type: "stop", id: x.id, ok }); partir(z, x, ok, r.ok === false ? "Déjà tranché ailleurs" : ok ? "Noté. Réponds-lui toi-même" : nomDe("setting") + " ne lui écrira plus") } catch { delete z.dataset.pris; rate() } };
+  const non = bouton("Ne plus lui écrire", () => { const s = non.querySelector("span"); if (non.dataset.sur) return trancher(false); non.dataset.sur = 1; s.textContent = "Toucher encore"; setTimeout(() => { delete non.dataset.sur; s.textContent = "Ne plus lui écrire" }, 5000) });
+  return mettre(z, enTete(x), h("h2", {}, "Stop, ou toujours intéressé ?"), h("div", { className: "dit-client" }, h("small", {}, "Son message, " + quand(x.le)), x.texte || "Message illisible"), h("p", { className: "quoi" }, complet("setting") + " ne lui écrit plus tant que tu n'as pas choisi." + (x.appel ? " Un appel est prévu " + quand(x.appel) + "." : "")),
+    h("div", { className: "deux empile" }, non, bouton("Toujours intéressé", () => trancher(true), { classe: "plein" })), /^\+?\d{8,15}$/.test(x.telephone || "") ? h("div", { className: "gestes centre" }, h("a", { href: "tel:" + x.telephone }, icone("tel"), h("span", {}, "Appeler le " + numero(x.telephone)))) : null) }
+
+/* Aujourd'hui : ce qui attend sa décision, une ligne par personne. */
+function blocVerifier() {
+  const l = aVerifier(), ouvrir = x => { devant = x?.cle || ""; aller("agents/setting/verifier") };
+  return l.length ? bloc("À vérifier", h("ul", { className: "liste carte" }, (l.length > 4 ? l.slice(0, 3) : l).map(x => h("li", {}, h("button", { type: "button", className: "ligne-client", onclick: () => ouvrir(x) }, pastille(x.nom || "?"), h("span", {}, h("b", {}, x.nom || "Client sans nom"), h("span", { className: "sous" + (x.stop || x.reecrit ? " orange" : "") }, x.stop ? "Stop, ou toujours intéressé ? " + (x.texte || "") : x.reecrit ? "A réécrit : " + x.reecrit : dernierDit(x)?.texte || x.contexte || x.texte || "")), icone("droite", "fleche")))), l.length > 4 ? h("li", {}, bouton(voirAutres(l.length - 3), () => ouvrir(), { classe: "ligne" })) : null)) : null }
